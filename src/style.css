@@ -263,6 +263,17 @@ button { cursor: pointer; }
   font-weight: 750;
 }
 
+.subtitle-en .practice-s-highlight {
+  display: inline;
+  color: #17120a;
+  background: #ffd76a;
+  border-radius: 4px;
+  padding: 0 3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  text-shadow: none;
+}
+
 .subtitle-vi {
   display: table;
   margin: 3px auto 0;
