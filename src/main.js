@@ -2081,7 +2081,7 @@ function buildPracticeSegments() {
     if (!words.length) return;
 
     // Từ 5 giây trở lên chia thành các đoạn xấp xỉ 3–5 giây.
-    const partCount = duration >= 5 ? Math.max(2, Math.ceil(duration / 5)) : 1;
+    const partCount = Math.min(words.length, duration >= 5 ? Math.max(2, Math.ceil(duration / 5)) : 1);
     const boundaries = [0];
     let previousWord = 0;
 
@@ -2097,6 +2097,7 @@ function buildPracticeSegments() {
         const punctuation = /[,;:.!?]["')\]]*$/.test(words[candidate - 1]);
         if (!punctuation) continue;
         const distance = Math.abs(candidate - ideal);
+        if (distance > Math.max(2, Math.ceil(words.length * 0.2))) continue;
         if (distance < bestDistance) {
           bestDistance = distance;
           chosen = candidate;
