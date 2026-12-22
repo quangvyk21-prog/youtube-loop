@@ -2066,8 +2066,8 @@ function getActivePlaybackSegment() {
 }
 
 function buildPracticeSegments() {
-  const playback = getActivePlaybackSegment();
-  if (!playback || !transcriptCues.length) return [];
+  const playback = getActivePlaybackSegment() || { start: 0, end: (getDuration() || Infinity) };
+  if (!transcriptCues.length) return [];
 
   const result = [];
 
@@ -2486,8 +2486,17 @@ function navigateSentence(direction) {
     return;
   }
 
-  const currentPart = getPracticeSegmentAt(now);
-  let currentIndex = parts.indexOf(currentPart);
+  let currentIndex = parts.findIndex(part => now >= part.start && now < part.end);
+  if (currentIndex < 0) {
+    let nearestDistance = Infinity;
+    parts.forEach((part, index) => {
+      const distance = now < part.start ? part.start - now : now > part.end ? now - part.end : 0;
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        currentIndex = index;
+      }
+    });
+  }
   if (currentIndex < 0) currentIndex = 0;
 
   let targetIndex = currentIndex;
