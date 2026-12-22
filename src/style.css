@@ -290,6 +290,90 @@ button { cursor: pointer; }
   border-color: rgba(159,248,238,.35);
 }
 
+/* ===== Che phụ đề gốc trong video ===== */
+.source-subtitle-mask {
+  position: absolute;
+  z-index: 18;
+  display: block;
+  background: #000;
+  pointer-events: none;
+}
+
+.source-subtitle-mask.hidden {
+  display: none;
+}
+
+.source-subtitle-controls {
+  position: absolute;
+  z-index: 24;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid rgba(255,255,255,.18);
+  border-radius: 7px;
+  background: rgba(15,12,14,.84);
+  box-shadow: 0 2px 10px rgba(0,0,0,.22);
+}
+
+.source-subtitle-controls button {
+  height: 24px;
+  min-width: 25px;
+  padding: 0 6px;
+  border: 1px solid rgba(255,255,255,.20);
+  border-radius: 4px;
+  background: rgba(48,39,45,.96);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.source-subtitle-controls button:hover {
+  background: #51434b;
+}
+
+.source-subtitle-controls .source-mask-toggle {
+  min-width: 94px;
+  font-size: 10px;
+}
+
+.source-subtitle-controls .source-mask-toggle.active {
+  color: #9ff8ee;
+  border-color: rgba(159,248,238,.52);
+}
+
+.source-mask-size {
+  min-width: 34px;
+  color: #9ff8ee;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 720px) {
+  .source-subtitle-controls {
+    top: 5px;
+    left: 5px;
+    gap: 2px;
+    padding: 3px;
+  }
+
+  .source-subtitle-controls button {
+    height: 22px;
+    min-width: 22px;
+    padding: 0 4px;
+    font-size: 9px;
+  }
+
+  .source-subtitle-controls .source-mask-toggle {
+    min-width: 84px;
+  }
+}
+
 .controls-shell {
   padding: 6px 10px 8px;
   height: var(--controls-h);
