@@ -2065,6 +2065,102 @@ function getActivePlaybackSegment() {
   return segments[0];
 }
 
+function buildPracticeSegments() {
+  const playback = getActivePlaybackSegment();
+  if (!playback || !transcriptCues.length) return [];
+
+  const result = [];
+
+  transcriptCues.forEach((cue, cueIndex) => {
+    const cueStart = Math.max(cue.start, playback.start);
+    const cueEnd = Math.min(cue.end, playback.end);
+    const duration = cueEnd - cueStart;
+    if (duration <= 0.15) return;
+
+    const words = String(cue.text || "").trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return;
+
+    // Từ 5 giây trở lên chia thành các đoạn xấp xỉ 3–5 giây.
+    const partCount = duration >= 5 ? Math.max(2, Math.ceil(duration / 5)) : 1;
+    const boundaries = [0];
+    let previousWord = 0;
+
+    for (let part = 1; part < partCount; part++) {
+      const ideal = Math.round(words.length * part / partCount);
+      const minWord = previousWord + 1;
+      const maxWord = words.length - (partCount - part);
+      let chosen = Math.max(minWord, Math.min(maxWord, ideal));
+
+      // Ưu tiên ranh giới có dấu câu gần vị trí chia dự kiến.
+      let bestDistance = Infinity;
+      for (let candidate = minWord; candidate <= maxWord; candidate++) {
+        const punctuation = /[,;:.!?]["')\]]*$/.test(words[candidate - 1]);
+        if (!punctuation) continue;
+        const distance = Math.abs(candidate - ideal);
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          chosen = candidate;
+        }
+      }
+
+      boundaries.push(chosen);
+      previousWord = chosen;
+    }
+    boundaries.push(words.length);
+
+    for (let part = 0; part < partCount; part++) {
+      const wordStart = boundaries[part];
+      const wordEnd = boundaries[part + 1];
+      const startRatio = wordStart / words.length;
+      const endRatio = wordEnd / words.length;
+
+      let start = cueStart + duration * startRatio;
+      let end = cueStart + duration * endRatio;
+
+      // Đệm nhẹ trước đầu đoạn để giảm nguy cơ mất âm đầu do caption trễ.
+      start = Math.max(playback.start + 0.01, start - 0.20);
+      end = Math.min(playback.end - 0.01, end);
+
+      if (end > start + 0.12) {
+        result.push({
+          start,
+          end,
+          cueIndex,
+          text: words.slice(wordStart, wordEnd).join(" "),
+          partIndex: part,
+          partCount
+        });
+      }
+    }
+  });
+
+  return result.sort((a, b) => a.start - b.start);
+}
+
+function getPracticeSegmentAt(time) {
+  const parts = buildPracticeSegments();
+  if (!parts.length) return null;
+
+  const containing = parts.find(part => time >= part.start && time < part.end);
+  if (containing) return containing;
+
+  // Khi đang ở khoảng trống giữa hai cue, lấy đoạn gần nhất.
+  let nearest = parts[0];
+  let nearestDistance = Infinity;
+  for (const part of parts) {
+    const distance = time < part.start
+      ? part.start - time
+      : time > part.end
+        ? time - part.end
+        : 0;
+    if (distance < nearestDistance) {
+      nearest = part;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
+}
+
 function findShortLoopBounds() {
   if (!player || !transcriptCues.length) {
     return null;
@@ -2328,38 +2424,24 @@ function toggleSentenceLoop() {
     return;
   }
 
-  // T1 / T4 / T7...:
-  // Mỗi lần không ở trạng thái chọn END hay đang loop
-  // thì T luôn BẮT ĐẦU MỘT LOOP T MỚI.
+  // T bắt đầu từ đúng đoạn luyện đang chứa thời điểm video hiện tại.
   const now = player.getCurrentTime();
-  const cueIndex = findCueIndex(now);
+  const practicePart = getPracticeSegmentAt(now);
 
-  if (cueIndex < 0) {
-    setError(
-      "Không xác định được đầu câu hiện tại."
-    );
+  if (!practicePart) {
+    setError("Không xác định được đoạn hiện tại để bắt đầu T-loop.");
     return;
   }
 
   const segments = getLoopSegments(loop);
   const activeSegment =
     segments.length === 2
-      ? (
-          segments[activeComboSegmentIndex] ||
-          segments[0]
-        )
+      ? (segments[activeComboSegmentIndex] || segments[0])
       : segments[0];
 
-  let start =
-    transcriptCues[cueIndex].start +
-    0.01;
-
-  start = Math.max(
+  let start = Math.max(
     activeSegment.start + 0.01,
-    Math.min(
-      start,
-      activeSegment.end - 0.15
-    )
+    Math.min(practicePart.start, activeSegment.end - 0.15)
   );
 
   sentenceLoopStart = start;
@@ -2392,86 +2474,47 @@ function toggleSentenceLoop() {
 }
 
 function navigateSentence(direction) {
-  sentenceLoopActive = false;
-  sentenceLoopSetting = false;
-  sentenceLoopStart = null;
-  sentenceLoopEnd = null;
-  sentenceLoopCueStart = -1;
-  sentenceLoopCueEnd = -1;
-
   if (!player || !transcriptCues.length) {
     setError("Video chưa có phụ đề để tua theo câu.");
     return;
   }
 
   const now = player.getCurrentTime();
-  const base = findCueIndex(now);
+  const parts = buildPracticeSegments();
+  if (!parts.length) {
+    setError("Không tìm được đoạn luyện trong loop hiện tại.");
+    return;
+  }
 
-  let targetIndex = base;
+  const currentPart = getPracticeSegmentAt(now);
+  let currentIndex = parts.indexOf(currentPart);
+  if (currentIndex < 0) currentIndex = 0;
 
+  let targetIndex = currentIndex;
   if (direction === "previous") {
-    targetIndex = Math.max(0, base - 1);
+    targetIndex = Math.max(0, currentIndex - 1);
+  } else if (direction === "next") {
+    targetIndex = Math.min(parts.length - 1, currentIndex + 1);
   }
 
-  if (direction === "next") {
-    targetIndex = Math.min(
-      transcriptCues.length - 1,
-      base + 1
-    );
-  }
+  const target = parts[targetIndex];
+
+  // Rời T-loop đang phát hoặc đang tạo, nhưng không thay đổi các T-loop đã lưu.
+  sentenceLoopActive = false;
+  sentenceLoopSetting = false;
+  sentenceLoopStart = null;
+  sentenceLoopEnd = null;
+  sentenceLoopCueStart = -1;
+  sentenceLoopCueEnd = -1;
+  activeSavedTLoopId = null;
 
   const loop = getActiveLoop();
-  const segments = getLoopSegments(loop);
-
-  let targetTime =
-    transcriptCues[targetIndex].start + 0.01;
-
-  // Nếu loop đã có START + END thì A/S/D
-  // không được phép thoát ra khỏi khung loop.
-  if (isLoopReady(loop) && segments.length) {
-    const segment =
-      segments.length === 2
-        ? (
-            segments[activeComboSegmentIndex] ||
-            segments[0]
-          )
-        : segments[0];
-
-    const minTime = segment.start + 0.05;
-    const maxTime = segment.end - 0.05;
-
-    // Không cho A tua trước START.
-    if (targetTime < minTime) {
-      targetTime = minTime;
-    }
-
-    // Không cho D tua vượt END.
-    if (targetTime > maxTime) {
-      targetTime = Math.max(
-        minTime,
-        maxTime
-      );
-    }
-  }
-
-  // Loop đã hoàn chỉnh thì sau A/S/D
-  // vẫn tiếp tục giữ auto-loop.
   suspendAutoLoop = !isLoopReady(loop);
-
   currentCueIndex = -1;
 
-  player.seekTo(
-    Math.max(0, targetTime),
-    true
-  );
-
+  player.seekTo(target.start, true);
   player.playVideo();
-
-  updateSubtitleForTime(
-    targetTime,
-    true
-  );
-
+  updateSubtitleForTime(target.start, true);
   updateLoopUi();
   setError("");
 }
