@@ -2032,13 +2032,39 @@ function updateSubtitleForTime(time, force = false) {
 
   const index = findCueIndex(time);
   if (index < 0) return;
+
+  const cue = transcriptCues[index];
+  renderEnglishPracticeHighlight(time, cue, index);
+
   if (!force && index === currentCueIndex) return;
 
   currentCueIndex = index;
-  const cue = transcriptCues[index];
-
-  els.subtitleEnglish.textContent = cue.text;
   translateCue(cue, index);
+}
+
+function renderEnglishPracticeHighlight(time, cue, cueIndex) {
+  const parts = buildPracticeSegments().filter(part => part.cueIndex === cueIndex);
+  if (!parts.length) {
+    els.subtitleEnglish.textContent = cue.text || "";
+    return;
+  }
+
+  let active = parts.find(part => time >= part.start && time < part.end);
+  if (!active) {
+    active = parts.reduce((nearest, part) => {
+      const distance = time < part.start ? part.start - time : time > part.end ? time - part.end : 0;
+      const nearestDistance = time < nearest.start ? nearest.start - time : time > nearest.end ? time - nearest.end : 0;
+      return distance < nearestDistance ? part : nearest;
+    }, parts[0]);
+  }
+
+  const words = String(cue.text || "").trim().split(/\\s+/).filter(Boolean);
+  els.subtitleEnglish.innerHTML = words.map((word, index) => {
+    const safeWord = escapeHtml(word);
+    return index >= active.wordStart && index < active.wordEnd
+      ? `<span class="practice-s-highlight">${safeWord}</span>`
+      : safeWord;
+  }).join(" ");
 }
 
 function cueEndsPhrase(text = "") {
@@ -2131,6 +2157,8 @@ function buildPracticeSegments() {
           end,
           cueIndex,
           text: words.slice(wordStart, wordEnd).join(" "),
+          wordStart,
+          wordEnd,
           partIndex: part,
           partCount
         });
