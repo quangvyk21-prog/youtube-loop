@@ -2080,8 +2080,11 @@ function buildPracticeSegments() {
     const words = String(cue.text || "").trim().split(/\s+/).filter(Boolean);
     if (!words.length) return;
 
-    // Từ 5 giây trở lên chia thành các đoạn xấp xỉ 3–5 giây.
-    const partCount = Math.min(words.length, duration >= 5 ? Math.max(2, Math.ceil(duration / 5)) : 1);
+    // Đoạn luyện mục tiêu khoảng 3 giây; câu từ 5 giây trở lên sẽ được chia.
+    const partCount = Math.min(
+      words.length,
+      duration >= 5 ? Math.max(2, Math.ceil(duration / 3)) : 1
+    );
     const boundaries = [0];
     let previousWord = 0;
 
