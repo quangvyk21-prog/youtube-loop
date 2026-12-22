@@ -713,6 +713,51 @@
 
             <div id="player"></div>
 
+            <div
+              id="sourceSubtitleMask"
+              class="source-subtitle-mask hidden"
+              aria-hidden="true"
+            ></div>
+
+            <div
+              id="sourceSubtitleControls"
+              class="source-subtitle-controls"
+              aria-label="Điều chỉnh vùng che phụ đề gốc"
+            >
+              <button
+                id="sourceMaskToggleBtn"
+                class="source-mask-toggle active"
+                type="button"
+                aria-pressed="true"
+                title="Ẩn hoặc hiện phụ đề gốc"
+              >
+                CC gốc: ẨN
+              </button>
+              <button
+                id="sourceMaskMoveUpBtn"
+                type="button"
+                title="Dời vùng che lên trên"
+              >↑</button>
+              <button
+                id="sourceMaskShrinkBtn"
+                type="button"
+                title="Thu nhỏ vùng che"
+              >−</button>
+              <span
+                id="sourceMaskSizeValue"
+                class="source-mask-size"
+              >26%</span>
+              <button
+                id="sourceMaskGrowBtn"
+                type="button"
+                title="Mở rộng vùng che"
+              >+</button>
+              <button
+                id="sourceMaskMoveDownBtn"
+                type="button"
+                title="Dời vùng che xuống dưới"
+              >↓</button>
+            </div>
 
             <div
               id="subtitleBox"
