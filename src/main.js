@@ -2076,44 +2076,61 @@ function buildPracticeSegments() {
     const duration = cueEnd - cueStart;
     if (duration <= 0.15) return;
 
-    const text = String(cue.text || "").replace(/\\s+/g, " ").trim();
-    if (!text) return;
+    const words = String(cue.text || "").replace(/\\s+/g, " ").trim().split(" ").filter(Boolean);
+    if (!words.length) return;
 
-    // Mỗi câu hoàn chỉnh là một đoạn S. Không chia câu theo thời lượng.
-    // Nếu một caption chứa nhiều câu, tách tại dấu chấm, hỏi hoặc chấm than.
-    const sentences = text.match(/[^.!?]+[.!?]+["')\\]]*|[^.!?]+$/g) || [text];
-    const cleanSentences = sentences.map(sentence => sentence.trim()).filter(Boolean);
-    const totalWords = cleanSentences.reduce(
-      (sum, sentence) => sum + sentence.split(/\\s+/).filter(Boolean).length,
-      0
+    // Mỗi S hướng tới khoảng 1.5–2 giây. Cue từ 3 giây trở lên được chia.
+    const partCount = Math.min(
+      words.length,
+      duration >= 3 ? Math.max(2, Math.round(duration / 1.75)) : 1
     );
-    if (!totalWords) return;
 
-    let wordsBefore = 0;
-    cleanSentences.forEach((sentence, sentenceIndex) => {
-      const sentenceWords = sentence.split(/\\s+/).filter(Boolean);
-      const startRatio = wordsBefore / totalWords;
-      wordsBefore += sentenceWords.length;
-      const endRatio = wordsBefore / totalWords;
+    const boundaries = [0];
+    let previousWord = 0;
 
-      let start = cueStart + duration * startRatio;
-      let end = cueStart + duration * endRatio;
+    for (let part = 1; part < partCount; part++) {
+      const ideal = Math.round(words.length * part / partCount);
+      const minWord = previousWord + 1;
+      const maxWord = words.length - (partCount - part);
+      let chosen = Math.max(minWord, Math.min(maxWord, ideal));
 
-      // Đệm nhẹ trước đầu câu để không mất âm đầu do caption trễ.
-      start = Math.max(playback.start + 0.01, start - 0.20);
-      end = Math.min(playback.end - 0.01, end);
+      // Ưu tiên chia tại dấu câu gần mốc thời gian dự kiến.
+      let bestDistance = Infinity;
+      for (let candidate = minWord; candidate <= maxWord; candidate++) {
+        if (!/[,;:.!?]["')\\]]*$/.test(words[candidate - 1])) continue;
+        const distance = Math.abs(candidate - ideal);
+        if (distance > Math.max(2, Math.ceil(words.length * 0.2))) continue;
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          chosen = candidate;
+        }
+      }
 
+      boundaries.push(chosen);
+      previousWord = chosen;
+    }
+    boundaries.push(words.length);
+
+    for (let part = 0; part < partCount; part++) {
+      const wordStart = boundaries[part];
+      const wordEnd = boundaries[part + 1];
+      const start = cueStart + duration * (wordStart / words.length);
+      const end = cueStart + duration * (wordEnd / words.length);
+
+      // Không trừ buffer ở đầu mỗi S: các vùng thời gian liền kề, không chồng lấn.
       if (end > start + 0.12) {
         result.push({
           start,
           end,
           cueIndex,
-          text: sentence,
-          sentenceIndex,
-          sentenceCount: cleanSentences.length
+          text: words.slice(wordStart, wordEnd).join(" "),
+          wordStart,
+          wordEnd,
+          partIndex: part,
+          partCount
         });
       }
-    });
+    }
   });
 
   return result.sort((a, b) => a.start - b.start);
