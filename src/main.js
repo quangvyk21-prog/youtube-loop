@@ -17,6 +17,36 @@ let subtitleRequestToken = 0;
 const translationMemory = new Map();
 const TRANSLATION_STORAGE_PREFIX = "ytloop:vi:";
 const TRANSLATE_ACCESS_STORAGE_KEY = "ytloop:translateAccessCode";
+const SOURCE_SUBTITLE_MASK_STORAGE_KEY = "ytloop:sourceSubtitleMask:v1";
+
+let sourceSubtitleMaskEnabled = true;
+let sourceSubtitleMaskHeightPercent = 26;
+let sourceSubtitleMaskOffsetPercent = 0;
+
+try {
+  const savedMaskSettings = JSON.parse(
+    localStorage.getItem(SOURCE_SUBTITLE_MASK_STORAGE_KEY) || "null"
+  );
+
+  if (savedMaskSettings && typeof savedMaskSettings === "object") {
+    if (typeof savedMaskSettings.enabled === "boolean") {
+      sourceSubtitleMaskEnabled = savedMaskSettings.enabled;
+    }
+
+    const savedHeight = Number(savedMaskSettings.height);
+    if (Number.isFinite(savedHeight)) {
+      sourceSubtitleMaskHeightPercent = Math.max(12, Math.min(48, Math.round(savedHeight)));
+    }
+
+    const savedOffset = Number(savedMaskSettings.offset);
+    if (Number.isFinite(savedOffset)) {
+      sourceSubtitleMaskOffsetPercent = Math.max(0, Math.min(24, Math.round(savedOffset)));
+    }
+  }
+} catch {}
+
+let sourceMaskResizeObserver = null;
+
 const vocabLoadingLoops = new Set();
 const vocabRefreshTimers = new Map();
 
@@ -70,6 +100,14 @@ const els = {
   subtitleEnglish: $("subtitleEnglish"),
   subtitleVietnamese: $("subtitleVietnamese"),
   subtitleStatus: $("subtitleStatus"),
+  videoWrap: document.querySelector(".video-wrap"),
+  sourceSubtitleMask: $("sourceSubtitleMask"),
+  sourceMaskToggleBtn: $("sourceMaskToggleBtn"),
+  sourceMaskMoveUpBtn: $("sourceMaskMoveUpBtn"),
+  sourceMaskShrinkBtn: $("sourceMaskShrinkBtn"),
+  sourceMaskSizeValue: $("sourceMaskSizeValue"),
+  sourceMaskGrowBtn: $("sourceMaskGrowBtn"),
+  sourceMaskMoveDownBtn: $("sourceMaskMoveDownBtn"),
   combineCount: $("combineCount"),
   createCombineBtn: $("createCombineBtn"),
   clearCombineBtn: $("clearCombineBtn"),
@@ -1210,6 +1248,7 @@ function loadVideo(videoId) {
       events: {
         onReady: (event) => {
           startMonitor();
+          observeSourceSubtitleMask();
           applyPlaybackSpeed();
           updateTitle();
           renderLoops();
@@ -1567,6 +1606,132 @@ function applySubtitleVisibility() {
 
   els.subtitleBox.classList.toggle("en-hidden", englishSubtitleBlurred);
   els.subtitleBox.classList.toggle("vi-hidden", vietnameseSubtitleBlurred);
+}
+
+function saveSourceSubtitleMaskSettings() {
+  try {
+    localStorage.setItem(
+      SOURCE_SUBTITLE_MASK_STORAGE_KEY,
+      JSON.stringify({
+        enabled: sourceSubtitleMaskEnabled,
+        height: sourceSubtitleMaskHeightPercent,
+        offset: sourceSubtitleMaskOffsetPercent
+      })
+    );
+  } catch {}
+}
+
+function updateSourceSubtitleMaskControls() {
+  if (!els.sourceMaskToggleBtn) return;
+
+  els.sourceMaskToggleBtn.textContent = sourceSubtitleMaskEnabled
+    ? "CC gốc: ẨN"
+    : "CC gốc: HIỆN";
+
+  els.sourceMaskToggleBtn.classList.toggle(
+    "active",
+    sourceSubtitleMaskEnabled
+  );
+
+  els.sourceMaskToggleBtn.setAttribute(
+    "aria-pressed",
+    String(sourceSubtitleMaskEnabled)
+  );
+
+  els.sourceMaskSizeValue.textContent =
+    `${sourceSubtitleMaskHeightPercent}%`;
+}
+
+function syncSourceSubtitleMask() {
+  const mask = els.sourceSubtitleMask;
+  if (!mask) return;
+
+  if (!sourceSubtitleMaskEnabled) {
+    mask.classList.add("hidden");
+    return;
+  }
+
+  const playerNode = player?.getIframe?.() || $("player");
+  const frame = playerNode?.tagName?.toLowerCase() === "iframe"
+    ? playerNode
+    : playerNode?.querySelector?.("iframe");
+
+  if (!frame || !els.videoWrap) {
+    mask.classList.add("hidden");
+    return;
+  }
+
+  const frameRect = frame.getBoundingClientRect();
+  const wrapRect = els.videoWrap.getBoundingClientRect();
+
+  if (frameRect.width <= 0 || frameRect.height <= 0) {
+    mask.classList.add("hidden");
+    return;
+  }
+
+  const frameHeight = frameRect.height;
+  const maskHeight = frameHeight * (sourceSubtitleMaskHeightPercent / 100);
+  const maxOffset = Math.max(0, frameHeight - maskHeight - 2);
+  const offset = Math.min(
+    maxOffset,
+    frameHeight * (sourceSubtitleMaskOffsetPercent / 100)
+  );
+
+  mask.style.left = `${frameRect.left - wrapRect.left}px`;
+  mask.style.top =
+    `${frameRect.top - wrapRect.top + frameHeight - maskHeight - offset}px`;
+  mask.style.width = `${frameRect.width}px`;
+  mask.style.height = `${maskHeight}px`;
+  mask.classList.remove("hidden");
+}
+
+function observeSourceSubtitleMask() {
+  if (typeof ResizeObserver === "function" && els.videoWrap) {
+    sourceMaskResizeObserver?.disconnect();
+    sourceMaskResizeObserver = new ResizeObserver(syncSourceSubtitleMask);
+    sourceMaskResizeObserver.observe(els.videoWrap);
+
+    const frame = player?.getIframe?.();
+    if (frame) sourceMaskResizeObserver.observe(frame);
+  }
+
+  syncSourceSubtitleMask();
+}
+
+function refreshSourceSubtitleMask() {
+  updateSourceSubtitleMaskControls();
+  syncSourceSubtitleMask();
+  saveSourceSubtitleMaskSettings();
+}
+
+function toggleSourceSubtitleMask() {
+  sourceSubtitleMaskEnabled = !sourceSubtitleMaskEnabled;
+  refreshSourceSubtitleMask();
+}
+
+function adjustSourceSubtitleMaskHeight(delta) {
+  sourceSubtitleMaskHeightPercent = Math.max(
+    12,
+    Math.min(48, sourceSubtitleMaskHeightPercent + delta)
+  );
+
+  const maxOffset = Math.max(0, 50 - sourceSubtitleMaskHeightPercent);
+  sourceSubtitleMaskOffsetPercent = Math.min(
+    sourceSubtitleMaskOffsetPercent,
+    maxOffset
+  );
+
+  refreshSourceSubtitleMask();
+}
+
+function adjustSourceSubtitleMaskPosition(delta) {
+  const maxOffset = Math.max(0, 50 - sourceSubtitleMaskHeightPercent);
+  sourceSubtitleMaskOffsetPercent = Math.max(
+    0,
+    Math.min(maxOffset, sourceSubtitleMaskOffsetPercent + delta)
+  );
+
+  refreshSourceSubtitleMask();
 }
 
 function toggleEnglishSubtitleBlur() {
@@ -2460,6 +2625,11 @@ els.youtubeUrl.addEventListener("keydown", (e) => {
 });
 
 els.addLoopBtn.addEventListener("click", createNewLoop);
+els.sourceMaskToggleBtn.addEventListener("click", toggleSourceSubtitleMask);
+els.sourceMaskMoveUpBtn.addEventListener("click", () => adjustSourceSubtitleMaskPosition(2));
+els.sourceMaskShrinkBtn.addEventListener("click", () => adjustSourceSubtitleMaskHeight(-2));
+els.sourceMaskGrowBtn.addEventListener("click", () => adjustSourceSubtitleMaskHeight(2));
+els.sourceMaskMoveDownBtn.addEventListener("click", () => adjustSourceSubtitleMaskPosition(-2));
 els.playPauseBtn.addEventListener("click", playPause);
 els.muteBtn.addEventListener("click", toggleMute);
 els.fullscreenBtn.addEventListener("click", toggleFullscreen);
@@ -2564,10 +2734,13 @@ const script = document.createElement("script");
 script.src = "https://www.youtube.com/iframe_api";
 document.head.appendChild(script);
 
+window.addEventListener("resize", syncSourceSubtitleMask);
+
 restoreLastUrl();
 renderLoops();
 updateLoopUi();
 updateCombineToolbar();
 applyPlaybackSpeed();
 applySubtitleVisibility();
+updateSourceSubtitleMaskControls();
 renderVocabularyPanel();
