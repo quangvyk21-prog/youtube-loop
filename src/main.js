@@ -2034,37 +2034,10 @@ function updateSubtitleForTime(time, force = false) {
   if (index < 0) return;
 
   const cue = transcriptCues[index];
-  renderEnglishPracticeHighlight(time, cue, index);
-
   if (!force && index === currentCueIndex) return;
 
   currentCueIndex = index;
   translateCue(cue, index);
-}
-
-function renderEnglishPracticeHighlight(time, cue, cueIndex) {
-  const parts = buildPracticeSegments().filter(part => part.cueIndex === cueIndex);
-  if (!parts.length) {
-    els.subtitleEnglish.textContent = cue.text || "";
-    return;
-  }
-
-  let active = parts.find(part => time >= part.start && time < part.end);
-  if (!active) {
-    active = parts.reduce((nearest, part) => {
-      const distance = time < part.start ? part.start - time : time > part.end ? time - part.end : 0;
-      const nearestDistance = time < nearest.start ? nearest.start - time : time > nearest.end ? time - nearest.end : 0;
-      return distance < nearestDistance ? part : nearest;
-    }, parts[0]);
-  }
-
-  const words = String(cue.text || "").trim().split(/\\s+/).filter(Boolean);
-  els.subtitleEnglish.innerHTML = words.map((word, index) => {
-    const safeWord = escapeHtml(word);
-    return index >= active.wordStart && index < active.wordEnd
-      ? `<span class="practice-s-highlight">${safeWord}</span>`
-      : safeWord;
-  }).join(" ");
 }
 
 function cueEndsPhrase(text = "") {
@@ -2103,51 +2076,30 @@ function buildPracticeSegments() {
     const duration = cueEnd - cueStart;
     if (duration <= 0.15) return;
 
-    const words = String(cue.text || "").trim().split(/\s+/).filter(Boolean);
-    if (!words.length) return;
+    const text = String(cue.text || "").replace(/\\s+/g, " ").trim();
+    if (!text) return;
 
-    // Đoạn luyện mục tiêu khoảng 1.5–2 giây; cue từ 3 giây trở lên sẽ được chia.
-    const partCount = Math.min(
-      words.length,
-      duration >= 3 ? Math.max(2, Math.round(duration / 1.75)) : 1
+    // Mỗi câu hoàn chỉnh là một đoạn S. Không chia câu theo thời lượng.
+    // Nếu một caption chứa nhiều câu, tách tại dấu chấm, hỏi hoặc chấm than.
+    const sentences = text.match(/[^.!?]+[.!?]+["')\\]]*|[^.!?]+$/g) || [text];
+    const cleanSentences = sentences.map(sentence => sentence.trim()).filter(Boolean);
+    const totalWords = cleanSentences.reduce(
+      (sum, sentence) => sum + sentence.split(/\\s+/).filter(Boolean).length,
+      0
     );
-    const boundaries = [0];
-    let previousWord = 0;
+    if (!totalWords) return;
 
-    for (let part = 1; part < partCount; part++) {
-      const ideal = Math.round(words.length * part / partCount);
-      const minWord = previousWord + 1;
-      const maxWord = words.length - (partCount - part);
-      let chosen = Math.max(minWord, Math.min(maxWord, ideal));
-
-      // Ưu tiên ranh giới có dấu câu gần vị trí chia dự kiến.
-      let bestDistance = Infinity;
-      for (let candidate = minWord; candidate <= maxWord; candidate++) {
-        const punctuation = /[,;:.!?]["')\]]*$/.test(words[candidate - 1]);
-        if (!punctuation) continue;
-        const distance = Math.abs(candidate - ideal);
-        if (distance > Math.max(2, Math.ceil(words.length * 0.2))) continue;
-        if (distance < bestDistance) {
-          bestDistance = distance;
-          chosen = candidate;
-        }
-      }
-
-      boundaries.push(chosen);
-      previousWord = chosen;
-    }
-    boundaries.push(words.length);
-
-    for (let part = 0; part < partCount; part++) {
-      const wordStart = boundaries[part];
-      const wordEnd = boundaries[part + 1];
-      const startRatio = wordStart / words.length;
-      const endRatio = wordEnd / words.length;
+    let wordsBefore = 0;
+    cleanSentences.forEach((sentence, sentenceIndex) => {
+      const sentenceWords = sentence.split(/\\s+/).filter(Boolean);
+      const startRatio = wordsBefore / totalWords;
+      wordsBefore += sentenceWords.length;
+      const endRatio = wordsBefore / totalWords;
 
       let start = cueStart + duration * startRatio;
       let end = cueStart + duration * endRatio;
 
-      // Đệm nhẹ trước đầu đoạn để giảm nguy cơ mất âm đầu do caption trễ.
+      // Đệm nhẹ trước đầu câu để không mất âm đầu do caption trễ.
       start = Math.max(playback.start + 0.01, start - 0.20);
       end = Math.min(playback.end - 0.01, end);
 
@@ -2156,14 +2108,12 @@ function buildPracticeSegments() {
           start,
           end,
           cueIndex,
-          text: words.slice(wordStart, wordEnd).join(" "),
-          wordStart,
-          wordEnd,
-          partIndex: part,
-          partCount
+          text: sentence,
+          sentenceIndex,
+          sentenceCount: cleanSentences.length
         });
       }
-    }
+    });
   });
 
   return result.sort((a, b) => a.start - b.start);
