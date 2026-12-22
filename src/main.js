@@ -2037,6 +2037,8 @@ function updateSubtitleForTime(time, force = false) {
   if (!force && index === currentCueIndex) return;
 
   currentCueIndex = index;
+  els.subtitleEnglish.textContent = cue.text || "";
+  applySubtitleVisibility();
   translateCue(cue, index);
 }
 
