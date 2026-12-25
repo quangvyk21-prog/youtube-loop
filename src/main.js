@@ -1757,6 +1757,8 @@ function resetSubtitles(status = "Chưa tải phụ đề") {
 
   transcriptCues = [];
   currentCueIndex = -1;
+  lastPracticeSegmentIndex = -1;
+  lastPracticeSegmentStart = null;
   subtitleRequestToken += 1;
   els.subtitleEnglish.textContent = "";
   els.subtitleVietnamese.textContent = "";
@@ -1795,6 +1797,8 @@ async function loadTranscript(videoId) {
   const token = ++subtitleRequestToken;
   transcriptCues = [];
   currentCueIndex = -1;
+  lastPracticeSegmentIndex = -1;
+  lastPracticeSegmentStart = null;
   els.subtitleStatus.textContent = "Đang tải phụ đề tiếng Anh...";
   els.subtitleEnglish.textContent = "";
   els.subtitleVietnamese.textContent = "";
@@ -2491,6 +2495,7 @@ function navigateSentence(direction) {
     lastPracticeSegmentIndex >= 0 &&
     lastPracticeSegmentIndex < parts.length &&
     lastPracticeSegmentStart !== null &&
+    Math.abs(parts[lastPracticeSegmentIndex].start - lastPracticeSegmentStart) < 0.05 &&
     Math.abs(now - lastPracticeSegmentStart) <= 2.25;
 
   let currentIndex = -1;
