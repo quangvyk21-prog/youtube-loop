@@ -13,6 +13,8 @@ let lastLiveSidebarSecond = -1;
 
 let transcriptCues = [];
 let currentCueIndex = -1;
+let lastPracticeSegmentIndex = -1;
+let lastPracticeSegmentStart = null;
 let subtitleRequestToken = 0;
 const translationMemory = new Map();
 const TRANSLATION_STORAGE_PREFIX = "ytloop:vi:";
@@ -2067,75 +2069,73 @@ function getActivePlaybackSegment() {
 }
 
 function buildPracticeSegments() {
-  const playback = getActivePlaybackSegment() || { start: 0, end: (getDuration() || Infinity) };
-  if (!transcriptCues.length) return [];
+  const playback = getActivePlaybackSegment() || {
+    start: 0,
+    end: getDuration() || 0
+  };
+  if (!transcriptCues.length || !(playback.end > playback.start)) return [];
 
-  const result = [];
+  const TARGET_SECONDS = 1.75;
+  const totalDuration = playback.end - playback.start;
+  const bucketCount = Math.max(1, Math.ceil(totalDuration / TARGET_SECONDS));
+  const buckets = Array.from({ length: bucketCount }, (_, index) => ({
+    start: playback.start + index * TARGET_SECONDS,
+    end: Math.min(playback.end, playback.start + (index + 1) * TARGET_SECONDS),
+    words: [],
+    cueIndex: -1
+  }));
 
+  // Gán mỗi từ vào đúng một vùng thời gian dựa trên thời lượng caption.
+  // Vì vậy một từ không thể xuất hiện ở hai vùng S khác nhau.
   transcriptCues.forEach((cue, cueIndex) => {
-    const cueStart = Math.max(cue.start, playback.start);
-    const cueEnd = Math.min(cue.end, playback.end);
+    const cueStart = Math.max(Number(cue.start) || 0, playback.start);
+    const cueEnd = Math.min(Number(cue.end) || 0, playback.end);
     const duration = cueEnd - cueStart;
-    if (duration <= 0.15) return;
+    if (duration <= 0.05) return;
 
     const words = String(cue.text || "").replace(/\\s+/g, " ").trim().split(" ").filter(Boolean);
     if (!words.length) return;
 
-    // Mỗi S hướng tới khoảng 1.5–2 giây. Cue từ 3 giây trở lên được chia.
-    const partCount = Math.min(
-      words.length,
-      duration >= 3 ? Math.max(2, Math.round(duration / 1.75)) : 1
-    );
-
-    const boundaries = [0];
-    let previousWord = 0;
-
-    for (let part = 1; part < partCount; part++) {
-      const ideal = Math.round(words.length * part / partCount);
-      const minWord = previousWord + 1;
-      const maxWord = words.length - (partCount - part);
-      let chosen = Math.max(minWord, Math.min(maxWord, ideal));
-
-      // Ưu tiên chia tại dấu câu gần mốc thời gian dự kiến.
-      let bestDistance = Infinity;
-      for (let candidate = minWord; candidate <= maxWord; candidate++) {
-        if (!/[,;:.!?]["')\\]]*$/.test(words[candidate - 1])) continue;
-        const distance = Math.abs(candidate - ideal);
-        if (distance > Math.max(2, Math.ceil(words.length * 0.2))) continue;
-        if (distance < bestDistance) {
-          bestDistance = distance;
-          chosen = candidate;
-        }
-      }
-
-      boundaries.push(chosen);
-      previousWord = chosen;
-    }
-    boundaries.push(words.length);
-
-    for (let part = 0; part < partCount; part++) {
-      const wordStart = boundaries[part];
-      const wordEnd = boundaries[part + 1];
-      const start = cueStart + duration * (wordStart / words.length);
-      const end = cueStart + duration * (wordEnd / words.length);
-
-      // Không trừ buffer ở đầu mỗi S: các vùng thời gian liền kề, không chồng lấn.
-      if (end > start + 0.12) {
-        result.push({
-          start,
-          end,
-          cueIndex,
-          text: words.slice(wordStart, wordEnd).join(" "),
-          wordStart,
-          wordEnd,
-          partIndex: part,
-          partCount
-        });
-      }
-    }
+    words.forEach((word, wordIndex) => {
+      const wordTime = cueStart + duration * ((wordIndex + 0.5) / words.length);
+      const bucketIndex = Math.max(
+        0,
+        Math.min(bucketCount - 1, Math.floor((wordTime - playback.start) / TARGET_SECONDS))
+      );
+      const bucket = buckets[bucketIndex];
+      bucket.words.push({ time: wordTime, word, cueIndex });
+      if (bucket.cueIndex < 0) bucket.cueIndex = cueIndex;
+    });
   });
 
-  return result.sort((a, b) => a.start - b.start);
+  const result = [];
+  let pendingStart = playback.start;
+
+  buckets.forEach(bucket => {
+    bucket.words.sort((a, b) => a.time - b.time);
+    if (!bucket.words.length) {
+      // Gộp khoảng im lặng vào vùng kế tiếp/trước đó, không tạo S rỗng.
+      if (result.length) result[result.length - 1].end = bucket.end;
+      return;
+    }
+
+    const start = result.length
+      ? result[result.length - 1].end
+      : pendingStart;
+    result.push({
+      start,
+      end: bucket.end,
+      cueIndex: bucket.cueIndex,
+      text: bucket.words.map(item => item.word).join(" ")
+    });
+  });
+
+  // Bảo đảm các vùng S là một dải liên tục, không chồng lấn.
+  for (let i = 1; i < result.length; i++) {
+    result[i].start = result[i - 1].end;
+  }
+
+  return result.filter(part => part.end > part.start + 0.08);
 }
 
 function getPracticeSegmentAt(time) {
@@ -2487,11 +2487,32 @@ function navigateSentence(direction) {
     return;
   }
 
-  let currentIndex = parts.findIndex(part => now >= part.start && now < part.end);
+  const selectedStillRelevant =
+    lastPracticeSegmentIndex >= 0 &&
+    lastPracticeSegmentIndex < parts.length &&
+    lastPracticeSegmentStart !== null &&
+    Math.abs(now - lastPracticeSegmentStart) <= 2.25;
+
+  let currentIndex = -1;
+
+  if (direction === "current") {
+    currentIndex = parts.findIndex(part => now >= part.start && now < part.end);
+  } else if (selectedStillRelevant) {
+    // Seek của YouTube có thể cập nhật trễ; dùng vùng vừa chọn để D/A
+    // luôn chuyển đúng vùng liền kề, không bị kẹt ở vùng cũ.
+    currentIndex = lastPracticeSegmentIndex;
+  } else {
+    currentIndex = parts.findIndex(part => now >= part.start && now < part.end);
+  }
+
   if (currentIndex < 0) {
     let nearestDistance = Infinity;
     parts.forEach((part, index) => {
-      const distance = now < part.start ? part.start - now : now > part.end ? now - part.end : 0;
+      const distance = now < part.start
+        ? part.start - now
+        : now >= part.end
+          ? now - part.end
+          : 0;
       if (distance < nearestDistance) {
         nearestDistance = distance;
         currentIndex = index;
@@ -2508,6 +2529,8 @@ function navigateSentence(direction) {
   }
 
   const target = parts[targetIndex];
+  lastPracticeSegmentIndex = targetIndex;
+  lastPracticeSegmentStart = target.start;
 
   // Rời T-loop đang phát hoặc đang tạo, nhưng không thay đổi các T-loop đã lưu.
   sentenceLoopActive = false;
