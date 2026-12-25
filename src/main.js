@@ -2079,18 +2079,12 @@ function buildPracticeSegments() {
   };
   if (!transcriptCues.length || !(playback.end > playback.start)) return [];
 
-  const TARGET_SECONDS = 1.75;
-  const totalDuration = playback.end - playback.start;
-  const bucketCount = Math.max(1, Math.ceil(totalDuration / TARGET_SECONDS));
-  const buckets = Array.from({ length: bucketCount }, (_, index) => ({
-    start: playback.start + index * TARGET_SECONDS,
-    end: Math.min(playback.end, playback.start + (index + 1) * TARGET_SECONDS),
-    words: [],
-    cueIndex: -1
-  }));
+  const TARGET_SECONDS = 2.5;
+  const MIN_SECONDS = 1.65;
+  const MAX_SECONDS = 3.35;
+  const events = [];
 
-  // Gán mỗi từ vào đúng một vùng thời gian dựa trên thời lượng caption.
-  // Vì vậy một từ không thể xuất hiện ở hai vùng S khác nhau.
+  // Ước lượng thời điểm từng từ nằm trong caption.
   transcriptCues.forEach((cue, cueIndex) => {
     const cueStart = Math.max(Number(cue.start) || 0, playback.start);
     const cueEnd = Math.min(Number(cue.end) || 0, playback.end);
@@ -2101,44 +2095,97 @@ function buildPracticeSegments() {
     if (!words.length) return;
 
     words.forEach((word, wordIndex) => {
-      const wordTime = cueStart + duration * ((wordIndex + 0.5) / words.length);
-      const bucketIndex = Math.max(
-        0,
-        Math.min(bucketCount - 1, Math.floor((wordTime - playback.start) / TARGET_SECONDS))
-      );
-      const bucket = buckets[bucketIndex];
-      bucket.words.push({ time: wordTime, word, cueIndex });
-      if (bucket.cueIndex < 0) bucket.cueIndex = cueIndex;
+      const time = cueStart + duration * ((wordIndex + 0.5) / words.length);
+      events.push({
+        time,
+        word,
+        cueIndex,
+        punctuation: /[,;:.!?]["')\\]]*$/.test(word)
+      });
     });
+  });
+
+  events.sort((a, b) => a.time - b.time || a.cueIndex - b.cueIndex);
+  if (!events.length) return [];
+
+  // Gỡ các từ bị lặp do hai caption chồng thời gian và cùng hiển thị một từ.
+  const uniqueEvents = [];
+  events.forEach(event => {
+    const previous = uniqueEvents[uniqueEvents.length - 1];
+    if (
+      previous &&
+      event.word.toLowerCase() === previous.word.toLowerCase() &&
+      Math.abs(event.time - previous.time) < 0.45
+    ) return;
+    uniqueEvents.push(event);
   });
 
   const result = [];
-  let pendingStart = playback.start;
+  let wordStart = 0;
+  let segmentStart = playback.start;
 
-  buckets.forEach(bucket => {
-    bucket.words.sort((a, b) => a.time - b.time);
-    if (!bucket.words.length) {
-      // Gộp khoảng im lặng vào vùng kế tiếp/trước đó, không tạo S rỗng.
-      if (result.length) result[result.length - 1].end = bucket.end;
-      return;
+  while (wordStart < uniqueEvents.length) {
+    const remaining = uniqueEvents.length - wordStart;
+    const idealTime = segmentStart + TARGET_SECONDS;
+    let chosenEnd = uniqueEvents.length;
+
+    if (remaining > 1 && idealTime < playback.end - 0.45) {
+      const minTime = segmentStart + MIN_SECONDS;
+      const maxTime = Math.min(segmentStart + MAX_SECONDS, playback.end);
+      let bestIndex = -1;
+      let bestScore = Infinity;
+
+      // Ưu tiên kết thúc câu/cụm tại dấu câu gần mốc 2.5 giây.
+      for (let i = wordStart; i < uniqueEvents.length - 1; i++) {
+        const event = uniqueEvents[i];
+        if (!event.punctuation || event.time < minTime || event.time > maxTime) continue;
+        const score = Math.abs(event.time - idealTime);
+        if (score < bestScore) {
+          bestScore = score;
+          bestIndex = i + 1;
+        }
+      }
+
+      if (bestIndex >= 0) {
+        chosenEnd = bestIndex;
+      } else {
+        // Nếu không có dấu câu phù hợp, cắt ở ranh giới từ gần 2.5 giây nhất.
+        let nearestIndex = -1;
+        let nearestScore = Infinity;
+        for (let i = wordStart + 1; i < uniqueEvents.length; i++) {
+          const boundaryTime = (uniqueEvents[i - 1].time + uniqueEvents[i].time) / 2;
+          if (boundaryTime < minTime || boundaryTime > maxTime) continue;
+          const score = Math.abs(boundaryTime - idealTime);
+          if (score < nearestScore) {
+            nearestScore = score;
+            nearestIndex = i;
+          }
+        }
+        if (nearestIndex > wordStart) chosenEnd = nearestIndex;
+      }
     }
 
-    const start = result.length
-      ? result[result.length - 1].end
-      : pendingStart;
-    result.push({
-      start,
-      end: bucket.end,
-      cueIndex: bucket.cueIndex,
-      text: bucket.words.map(item => item.word).join(" ")
-    });
-  });
+    const group = uniqueEvents.slice(wordStart, chosenEnd);
+    const last = group[group.length - 1];
+    const next = uniqueEvents[chosenEnd];
+    let end = next
+      ? (last.time + next.time) / 2
+      : playback.end;
 
-  // Bảo đảm các vùng S là một dải liên tục, không chồng lấn.
-  for (let i = 1; i < result.length; i++) {
-    result[i].start = result[i - 1].end;
+    // Các khoảng S luôn liền kề và không bao giờ chồng lấn.
+    end = Math.max(segmentStart + 0.1, Math.min(playback.end, end));
+    result.push({
+      start: segmentStart,
+      end,
+      cueIndex: group[0].cueIndex,
+      text: group.map(item => item.word).join(" ")
+    });
+
+    segmentStart = end;
+    wordStart = chosenEnd;
   }
 
+  if (result.length) result[result.length - 1].end = playback.end;
   return result.filter(part => part.end > part.start + 0.08);
 }
 
@@ -2491,23 +2538,22 @@ function navigateSentence(direction) {
     return;
   }
 
-  const selectedStillRelevant =
+  let currentIndex = parts.findIndex(part => now >= part.start && now < part.end);
+
+  // Nếu YouTube chưa trả về thời gian mới sau cú seek vừa rồi,
+  // chỉ giữ vùng vừa chọn khi đầu phát vẫn còn trước vùng đó.
+  const lastSelectedIsValid =
     lastPracticeSegmentIndex >= 0 &&
     lastPracticeSegmentIndex < parts.length &&
     lastPracticeSegmentStart !== null &&
-    Math.abs(parts[lastPracticeSegmentIndex].start - lastPracticeSegmentStart) < 0.05 &&
-    Math.abs(now - lastPracticeSegmentStart) <= 2.25;
+    Math.abs(parts[lastPracticeSegmentIndex].start - lastPracticeSegmentStart) < 0.05;
 
-  let currentIndex = -1;
-
-  if (direction === "current") {
-    currentIndex = parts.findIndex(part => now >= part.start && now < part.end);
-  } else if (selectedStillRelevant) {
-    // Seek của YouTube có thể cập nhật trễ; dùng vùng vừa chọn để D/A
-    // luôn chuyển đúng vùng liền kề, không bị kẹt ở vùng cũ.
+  if (
+    direction !== "current" &&
+    lastSelectedIsValid &&
+    now < parts[lastPracticeSegmentIndex].start - 0.12
+  ) {
     currentIndex = lastPracticeSegmentIndex;
-  } else {
-    currentIndex = parts.findIndex(part => now >= part.start && now < part.end);
   }
 
   if (currentIndex < 0) {
