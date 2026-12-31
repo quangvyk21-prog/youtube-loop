@@ -2196,6 +2196,7 @@ function buildPracticeSegments() {
       }
     }
 
+    const sentencePartsStartIndex = parts.length;
     let chunk = [];
     let chunkStart = fragments[0]?.start ?? sentenceStart;
     for (let i = 0; i < fragments.length; i++) {
@@ -2203,9 +2204,10 @@ function buildPracticeSegments() {
       chunk.push(fragment);
       const next = fragments[i + 1];
       const elapsed = fragment.end - chunkStart;
-      const wordCount = chunk.reduce((n, item) => n + item.text.split(/\\s+/).filter(Boolean).length, 0);
+      const wordCount = chunk.reduce((n, item) => n + item.text.split(/\s+/).filter(Boolean).length, 0);
       if (
         next &&
+        wordCount >= 3 &&
         elapsed >= 1.25 &&
         (elapsed >= TARGET_SECONDS || wordCount >= 8 || next.end - chunkStart > 2.5)
       ) {
@@ -2215,7 +2217,20 @@ function buildPracticeSegments() {
       }
     }
     if (chunk.length) {
-      addPart(chunkStart, sentenceEnd, chunk.map(item => item.text).join(" "), chunk[0].cueIndex);
+      const tailText = chunk.map(item => item.text).join(" ");
+      const tailWords = tailText.split(/\s+/).filter(Boolean).length;
+      const previousPart = parts.length > sentencePartsStartIndex
+        ? parts[parts.length - 1]
+        : null;
+
+      // Cụm cuối chỉ có 1–2 từ thì nhập vào S ngay trước,
+      // nhưng không nhập qua ranh giới sang câu kế tiếp.
+      if (tailWords <= 2 && previousPart) {
+        previousPart.end = sentenceEnd;
+        previousPart.text = (previousPart.text + " " + tailText).trim();
+      } else {
+        addPart(chunkStart, sentenceEnd, tailText, chunk[0].cueIndex);
+      }
     }
   }
 
