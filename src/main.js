@@ -2164,52 +2164,58 @@ function buildPracticeSegments() {
     const sentenceEnd = sentenceCues[sentenceCues.length - 1].end;
     const sentenceDuration = sentenceEnd - sentenceStart;
     const sentenceText = sentenceCues.map(c => c.text).join(" ").replace(/\s+/g, " ").trim();
+    const sentenceWordCount = sentenceText.split(/\s+/).filter(Boolean).length;
 
-    if (sentenceDuration <= LONG_SENTENCE_SECONDS) {
+    // Không chỉ dựa vào thời lượng caption: phụ đề có thể chứa câu rất dài
+    // nhưng timestamp ngắn. Câu trên 9 từ cũng cần được xét để chia cụm.
+    if (sentenceDuration <= LONG_SENTENCE_SECONDS && sentenceWordCount <= 9) {
       addPart(sentenceStart, sentenceEnd, sentenceText, sentenceCues[0].cueIndex);
       continue;
     }
 
-    // Với nhiều caption, ưu tiên ranh giới caption gần mốc 2 giây.
-    if (sentenceCues.length > 1) {
-      let chunk = [];
-      let chunkStart = sentenceStart;
-      for (let i = 0; i < sentenceCues.length; i++) {
-        const cue = sentenceCues[i];
-        chunk.push(cue);
-        const next = sentenceCues[i + 1];
-        const elapsed = cue.end - chunkStart;
-        if (next && elapsed >= 1.35 && (elapsed >= TARGET_SECONDS || next.end - chunkStart > 2.65)) {
-          addPart(chunkStart, cue.end, chunk.map(c => c.text).join(" "), chunk[0].cueIndex);
-          chunk = [];
-          chunkStart = next.start;
-        }
+    // Tách từng caption dài trước, kể cả khi câu còn nhiều caption khác.
+    // Sau đó gom các mảnh nhỏ thành S khoảng 1.5–2.3 giây.
+    const fragments = [];
+    for (const cue of sentenceCues) {
+      const chunks = splitLongCue(cue);
+      const totalWords = chunks.reduce((sum, chunk) => sum + chunk.words, 0);
+      let cursor = cue.start;
+      let elapsedWords = 0;
+      for (let i = 0; i < chunks.length; i++) {
+        elapsedWords += chunks[i].words;
+        const fragmentEnd = i === chunks.length - 1
+          ? cue.end
+          : cue.start + (cue.end - cue.start) * elapsedWords / Math.max(1, totalWords);
+        fragments.push({
+          start: cursor,
+          end: fragmentEnd,
+          text: chunks[i].text,
+          cueIndex: cue.cueIndex
+        });
+        cursor = fragmentEnd;
       }
-      if (chunk.length) {
-        addPart(chunkStart, sentenceEnd, chunk.map(c => c.text).join(" "), chunk[0].cueIndex);
-      }
-      continue;
     }
 
-    // Một caption chứa cả câu dài: ước lượng mốc theo tỷ lệ số từ.
-    // Không có word timestamp nên đây là mốc gần đúng, không phải cắt âm thanh chính xác.
-    const cue = sentenceCues[0];
-    const chunks = splitLongCue(cue);
-    if (chunks.length <= 1) {
-      addPart(sentenceStart, sentenceEnd, sentenceText, cue.cueIndex);
-      continue;
+    let chunk = [];
+    let chunkStart = fragments[0]?.start ?? sentenceStart;
+    for (let i = 0; i < fragments.length; i++) {
+      const fragment = fragments[i];
+      chunk.push(fragment);
+      const next = fragments[i + 1];
+      const elapsed = fragment.end - chunkStart;
+      const wordCount = chunk.reduce((n, item) => n + item.text.split(/\\s+/).filter(Boolean).length, 0);
+      if (
+        next &&
+        elapsed >= 1.25 &&
+        (elapsed >= TARGET_SECONDS || wordCount >= 8 || next.end - chunkStart > 2.5)
+      ) {
+        addPart(chunkStart, fragment.end, chunk.map(item => item.text).join(" "), chunk[0].cueIndex);
+        chunk = [];
+        chunkStart = next.start;
+      }
     }
-
-    const totalWords = chunks.reduce((sum, chunk) => sum + chunk.words, 0);
-    let cursor = cue.start;
-    let elapsedWords = 0;
-    for (let i = 0; i < chunks.length; i++) {
-      elapsedWords += chunks[i].words;
-      const chunkEnd = i === chunks.length - 1
-        ? cue.end
-        : cue.start + (cue.end - cue.start) * elapsedWords / totalWords;
-      addPart(cursor, chunkEnd, chunks[i].text, cue.cueIndex);
-      cursor = chunkEnd;
+    if (chunk.length) {
+      addPart(chunkStart, sentenceEnd, chunk.map(item => item.text).join(" "), chunk[0].cueIndex);
     }
   }
 
