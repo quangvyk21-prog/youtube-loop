@@ -2079,20 +2079,18 @@ function buildPracticeSegments() {
   };
   if (!transcriptCues.length || !(playback.end > playback.start)) return [];
 
-  const TARGET_SECONDS = 2.15;
-  const LONG_SENTENCE_SECONDS = 3.65;
+  const TARGET_SECONDS = 2.0;
+  const LONG_SENTENCE_SECONDS = 2.8;
   const cues = transcriptCues
     .map((cue, cueIndex) => ({
       start: Math.max(Number(cue.start) || 0, playback.start),
       end: Math.min(Number(cue.end) || 0, playback.end),
-      text: String(cue.text || "").replace(/\\s+/g, " ").trim(),
+      text: String(cue.text || "").replace(/\s+/g, " ").trim(),
       cueIndex
     }))
     .filter(cue => cue.text && cue.end > cue.start + 0.06)
     .sort((a, b) => a.start - b.start || a.cueIndex - b.cueIndex);
 
-  // Gộp caption thành câu hoàn chỉnh trước. Dấu kết câu mới đóng một câu;
-  // dấu phẩy chỉ là điểm có thể tách khi riêng câu đó quá dài.
   const sentences = [];
   let sentence = [];
   for (const cue of cues) {
@@ -2106,7 +2104,7 @@ function buildPracticeSegments() {
       continue;
     }
     sentence.push(cue);
-    if (/[.!?]["')\\]]*$/.test(cue.text)) {
+    if (/[.!?]["')\]]*$/.test(cue.text)) {
       sentences.push(sentence);
       sentence = [];
     }
@@ -2121,94 +2119,104 @@ function buildPracticeSegments() {
     parts.push({ start, end, text: text.trim(), cueIndex });
   };
 
+  // Tách một caption dài thành các cụm ngắn theo dấu câu trước;
+  // nếu không có dấu ngắt, chia theo cụm từ khoảng 5–7 từ.
+  const splitLongCue = cue => {
+    const words = cue.text.split(/\s+/).filter(Boolean);
+    if (words.length <= 7) return [{ text: cue.text, words: words.length }];
+
+    const clauses = cue.text.match(/[^,;:]+[,;:]?|[^,;:]+$/g) || [cue.text];
+    const units = clauses.map(x => x.trim()).filter(Boolean);
+    const grouped = [];
+    let current = [];
+    let count = 0;
+
+    for (const unit of units) {
+      const unitWords = unit.split(/\s+/).filter(Boolean);
+      // Nếu dấu câu không tạo cụm đủ ngắn, chia cụm đó theo từ.
+      const pieces = unitWords.length > 7
+        ? Array.from({ length: Math.ceil(unitWords.length / 6) }, (_, i) =>
+            unitWords.slice(i * 6, (i + 1) * 6).join(" "))
+        : [unit];
+
+      for (const piece of pieces) {
+        const pieceWords = piece.split(/\s+/).filter(Boolean).length;
+        if (count && count + pieceWords > 7) {
+          grouped.push({ text: current.join(" "), words: count });
+          current = [];
+          count = 0;
+        }
+        current.push(piece);
+        count += pieceWords;
+        if (count >= 5 && /[,;:]$/.test(piece)) {
+          grouped.push({ text: current.join(" "), words: count });
+          current = [];
+          count = 0;
+        }
+      }
+    }
+    if (current.length) grouped.push({ text: current.join(" "), words: count });
+    return grouped.length > 1 ? grouped : [{ text: cue.text, words: words.length }];
+  };
+
   for (const sentenceCues of sentences) {
     const sentenceStart = sentenceCues[0].start;
     const sentenceEnd = sentenceCues[sentenceCues.length - 1].end;
     const sentenceDuration = sentenceEnd - sentenceStart;
-    const sentenceText = sentenceCues.map(c => c.text).join(" ").replace(/\\s+/g, " ").trim();
+    const sentenceText = sentenceCues.map(c => c.text).join(" ").replace(/\s+/g, " ").trim();
 
-    // Câu ngắn/trung bình: giữ nguyên thành một vùng S bắt đầu đúng đầu câu.
     if (sentenceDuration <= LONG_SENTENCE_SECONDS) {
       addPart(sentenceStart, sentenceEnd, sentenceText, sentenceCues[0].cueIndex);
       continue;
     }
 
-    // Câu dài: ưu tiên chia ở ranh giới caption gần mỗi ~2 giây,
-    // tuyệt đối không kéo câu kế tiếp vào cùng vùng S.
-    let chunk = [];
-    let chunkStart = sentenceStart;
-    for (let i = 0; i < sentenceCues.length; i++) {
-      const cue = sentenceCues[i];
-      chunk.push(cue);
-      const next = sentenceCues[i + 1];
-      const elapsed = cue.end - chunkStart;
-      if (
-        next &&
-        elapsed >= 1.55 &&
-        (elapsed >= TARGET_SECONDS || next.end - chunkStart > 3.0)
-      ) {
-        addPart(
-          chunkStart,
-          cue.end,
-          chunk.map(c => c.text).join(" "),
-          chunk[0].cueIndex
-        );
-        chunk = [];
-        chunkStart = next.start;
-      }
-    }
-
-    if (chunk.length) {
-      addPart(
-        chunkStart,
-        sentenceEnd,
-        chunk.map(c => c.text).join(" "),
-        chunk[0].cueIndex
-      );
-    }
-
-    // Một câu dài chỉ nằm trong một caption: tách tại dấu phẩy/semicolon,
-    // phân bổ thời gian theo số từ để mỗi vùng khoảng 2 giây.
-    if (sentenceCues.length === 1 && parts.length && parts[parts.length - 1].start === sentenceStart) {
-      const only = sentenceCues[0];
-      const clauses = (only.text.match(/[^,;]+[,;]?/g) || [only.text])
-        .map(x => x.trim()).filter(Boolean);
-      if (clauses.length > 1) {
-        const totalWords = clauses.reduce((n, x) => n + x.split(/\\s+/).length, 0);
-        const splitParts = [];
-        let currentText = [];
-        let currentWords = 0;
-        let elapsedWords = 0;
-        let cursor = only.start;
-        clauses.forEach((clause, index) => {
-          const words = clause.split(/\\s+/).length;
-          currentText.push(clause);
-          currentWords += words;
-          elapsedWords += words;
-          const estimatedEnd = only.start + (only.end - only.start) * elapsedWords / totalWords;
-          if (index < clauses.length - 1 && estimatedEnd - cursor >= 1.45) {
-            splitParts.push({ start: cursor, end: estimatedEnd, text: currentText.join(" "), cueIndex: only.cueIndex });
-            cursor = estimatedEnd;
-            currentText = [];
-            currentWords = 0;
-          }
-        });
-        if (currentText.length) {
-          splitParts.push({ start: cursor, end: only.end, text: currentText.join(" "), cueIndex: only.cueIndex });
-        }
-        if (splitParts.length > 1) {
-          parts.splice(parts.length - 1, 1, ...splitParts);
+    // Với nhiều caption, ưu tiên ranh giới caption gần mốc 2 giây.
+    if (sentenceCues.length > 1) {
+      let chunk = [];
+      let chunkStart = sentenceStart;
+      for (let i = 0; i < sentenceCues.length; i++) {
+        const cue = sentenceCues[i];
+        chunk.push(cue);
+        const next = sentenceCues[i + 1];
+        const elapsed = cue.end - chunkStart;
+        if (next && elapsed >= 1.35 && (elapsed >= TARGET_SECONDS || next.end - chunkStart > 2.65)) {
+          addPart(chunkStart, cue.end, chunk.map(c => c.text).join(" "), chunk[0].cueIndex);
+          chunk = [];
+          chunkStart = next.start;
         }
       }
+      if (chunk.length) {
+        addPart(chunkStart, sentenceEnd, chunk.map(c => c.text).join(" "), chunk[0].cueIndex);
+      }
+      continue;
+    }
+
+    // Một caption chứa cả câu dài: ước lượng mốc theo tỷ lệ số từ.
+    // Không có word timestamp nên đây là mốc gần đúng, không phải cắt âm thanh chính xác.
+    const cue = sentenceCues[0];
+    const chunks = splitLongCue(cue);
+    if (chunks.length <= 1) {
+      addPart(sentenceStart, sentenceEnd, sentenceText, cue.cueIndex);
+      continue;
+    }
+
+    const totalWords = chunks.reduce((sum, chunk) => sum + chunk.words, 0);
+    let cursor = cue.start;
+    let elapsedWords = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      elapsedWords += chunks[i].words;
+      const chunkEnd = i === chunks.length - 1
+        ? cue.end
+        : cue.start + (cue.end - cue.start) * elapsedWords / totalWords;
+      addPart(cursor, chunkEnd, chunks[i].text, cue.cueIndex);
+      cursor = chunkEnd;
     }
   }
 
-  // Mốc đầu mỗi câu luôn được giữ. Không ép mọi vùng thành cùng độ dài;
-  // khoảng trống giữa câu/caption được gắn vào vùng trước để A/S/D liền mạch.
   parts.sort((a, b) => a.start - b.start);
   for (let i = 0; i < parts.length; i++) {
-    if (i === 0) parts[i].start = playback.start;
-    else if (parts[i].start < parts[i - 1].end) {
+    // Giữ nguyên đầu câu đầu tiên; không kéo mốc về đầu vùng phát nếu đang giữa câu.
+    if (i > 0 && parts[i].start < parts[i - 1].end) {
       parts[i].start = parts[i - 1].end;
     }
     if (i < parts.length - 1) {
