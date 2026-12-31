@@ -2196,6 +2196,28 @@ function buildPracticeSegments() {
       }
     }
 
+    // Gộp fragment 1–2 từ trước khi chia thành S.
+    // Fragment đầu câu được ghép với fragment kế tiếp; các fragment còn lại
+    // ghép ngược vào fragment trước để không tạo S cụt ngủn.
+    for (let i = 0; i < fragments.length; i++) {
+      const count = fragments[i].text.split(/\s+/).filter(Boolean).length;
+      if (count > 2 || fragments.length === 1) continue;
+
+      if (i > 0) {
+        const previous = fragments[i - 1];
+        previous.end = fragments[i].end;
+        previous.text = (previous.text + " " + fragments[i].text).trim();
+        fragments.splice(i, 1);
+        i--;
+      } else if (i + 1 < fragments.length) {
+        const next = fragments[i + 1];
+        next.start = fragments[i].start;
+        next.text = (fragments[i].text + " " + next.text).trim();
+        fragments.splice(i, 1);
+        i--;
+      }
+    }
+
     const sentencePartsStartIndex = parts.length;
     let chunk = [];
     let chunkStart = fragments[0]?.start ?? sentenceStart;
