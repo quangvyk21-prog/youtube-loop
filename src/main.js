@@ -2262,7 +2262,7 @@ function buildPracticeSegments() {
   // Ưu tiên nhập vào S trước; nếu là S đầu tiên thì nhập vào S kế tiếp.
   for (let i = 0; i < parts.length; i++) {
     const wordCount = String(parts[i].text || "").split(/\s+/).filter(Boolean).length;
-    if (wordCount > 2 || parts.length <= 1) continue;
+    if (wordCount > 2) continue;
 
     if (i > 0) {
       const previous = parts[i - 1];
@@ -2276,6 +2276,27 @@ function buildPracticeSegments() {
       next.text = (parts[i].text + " " + next.text).trim();
       parts.splice(i, 1);
       i--;
+    } else {
+      // Nếu loop chỉ còn đúng một S ngắn (thường do loop bắt đầu/kết thúc
+      // ngay tại một cue như "meetings?"), vẫn tìm cue kề bên ngoài vùng loop
+      // để ghép ngữ nghĩa; mốc phát vẫn được giữ trong phạm vi loop.
+      const cueIndex = parts[i].cueIndex;
+      const currentCue = transcriptCues[cueIndex];
+      const previousCue = cueIndex > 0 ? transcriptCues[cueIndex - 1] : null;
+      const nextCue = cueIndex + 1 < transcriptCues.length ? transcriptCues[cueIndex + 1] : null;
+      const previousIsSameSentence = previousCue &&
+        !/[.!?]["')\]]*$/.test(String(previousCue.text || "").trim()) &&
+        currentCue.start - previousCue.end < 0.8;
+      const nextIsSameSentence = nextCue &&
+        !/[.!?]["')\]]*$/.test(String(currentCue?.text || "").trim()) &&
+        nextCue.start - currentCue.end < 0.8;
+
+      if (previousIsSameSentence) {
+        parts[i].text = (String(previousCue.text || "").trim() + " " + parts[i].text).trim();
+        parts[i].cueIndex = cueIndex - 1;
+      } else if (nextIsSameSentence) {
+        parts[i].text = (parts[i].text + " " + String(nextCue.text || "").trim()).trim();
+      }
     }
   }
 
