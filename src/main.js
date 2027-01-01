@@ -2257,6 +2257,28 @@ function buildPracticeSegments() {
     }
   }
 
+  // Chốt ở cấp toàn bộ danh sách: không để bất kỳ S nào chỉ có 1–2 từ,
+  // kể cả caption ngắn bị nhận nhầm thành một câu độc lập.
+  // Ưu tiên nhập vào S trước; nếu là S đầu tiên thì nhập vào S kế tiếp.
+  for (let i = 0; i < parts.length; i++) {
+    const wordCount = String(parts[i].text || "").split(/\\s+/).filter(Boolean).length;
+    if (wordCount > 2 || parts.length <= 1) continue;
+
+    if (i > 0) {
+      const previous = parts[i - 1];
+      previous.end = Math.max(previous.end, parts[i].end);
+      previous.text = (previous.text + " " + parts[i].text).trim();
+      parts.splice(i, 1);
+      i--;
+    } else if (i + 1 < parts.length) {
+      const next = parts[i + 1];
+      next.start = parts[i].start;
+      next.text = (parts[i].text + " " + next.text).trim();
+      parts.splice(i, 1);
+      i--;
+    }
+  }
+
   parts.sort((a, b) => a.start - b.start);
   for (let i = 0; i < parts.length; i++) {
     // Giữ nguyên đầu câu đầu tiên; không kéo mốc về đầu vùng phát nếu đang giữa câu.
