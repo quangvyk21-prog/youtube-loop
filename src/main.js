@@ -2082,10 +2082,13 @@ function buildPracticeSegments() {
 
   const TARGET_SECONDS = 2.0;
   const LONG_SENTENCE_SECONDS = 2.8;
+  // Giữ toàn bộ cue gốc để thuật toán nhìn thấy ngữ cảnh trước/sau
+  // ranh giới loop. Chỉ addPart() mới giới hạn mốc S vào phạm vi loop;
+  // nếu cắt cue ở đây, một từ cuối như "meetings?" dễ bị cô lập thành S.
   const cues = transcriptCues
     .map((cue, cueIndex) => ({
-      start: Math.max(Number(cue.start) || 0, playback.start),
-      end: Math.min(Number(cue.end) || 0, playback.end),
+      start: Number(cue.start) || 0,
+      end: Number(cue.end) || 0,
       text: String(cue.text || "").replace(/\s+/g, " ").trim(),
       cueIndex
     }))
