@@ -2261,7 +2261,7 @@ function buildPracticeSegments() {
   // kể cả caption ngắn bị nhận nhầm thành một câu độc lập.
   // Ưu tiên nhập vào S trước; nếu là S đầu tiên thì nhập vào S kế tiếp.
   for (let i = 0; i < parts.length; i++) {
-    const wordCount = String(parts[i].text || "").split(/\\s+/).filter(Boolean).length;
+    const wordCount = String(parts[i].text || "").split(/\s+/).filter(Boolean).length;
     if (wordCount > 2 || parts.length <= 1) continue;
 
     if (i > 0) {
