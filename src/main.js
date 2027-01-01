@@ -997,8 +997,7 @@ function renderLoops() {
                       </span>
                     </button>
 
-                    <button
-                      class="t-loop-delete-btn"
+                    <button                      class="t-loop-delete-btn"
                       data-action="delete-t-loop"
                       data-parent-id="${loop.id}"
                       data-t-id="${item.id}"
@@ -1997,8 +1996,7 @@ async function translateCue(cue, cueIndex) {
 
         saveStoredTranslation(
           itemKey,
-          translated
-        );
+          translated        );
       });
     })();
 
@@ -2315,7 +2313,28 @@ function buildPracticeSegments() {
       parts[i].end = playback.end;
     }
   }
-  return parts.filter(part => part.end > part.start + 0.08);
+
+  // Kiểm tra lại sau khi đã chốt mốc thời gian: đoạn chỉ có 1–2 từ,
+  // hoặc phát quá ngắn (vd. cue bị mép loop cắt ngang), thì nhập vào S trước.
+  // Riêng S đầu tiên không có S trước nên nhập vào S kế tiếp.
+  const MIN_S_SECONDS = 0.8;
+  const result = parts.filter(part => part.end > part.start + 0.08);
+  for (let i = 0; i < result.length && result.length > 1; i++) {
+    const part = result[i];
+    const wordCount = part.text.split(/\s+/).filter(Boolean).length;
+    if (wordCount > 2 && part.end - part.start >= MIN_S_SECONDS) continue;
+
+    const into = i > 0 ? i - 1 : 0;
+    const first = result[into];
+    const second = result[into + 1];
+    result.splice(into, 2, {
+      ...first,
+      end: second.end,
+      text: `${first.text} ${second.text}`
+    });
+    i = into - 1;
+  }
+  return result;
 }
 
 function getPracticeSegmentAt(time) {
@@ -2976,8 +2995,7 @@ document.addEventListener("keydown", (e) => {
   } else if (e.key.toLowerCase() === "q") {
     e.preventDefault();
     toggleEnglishSubtitleBlur();
-  } else if (e.key.toLowerCase() === "w") {
-    e.preventDefault();
+  } else if (e.key.toLowerCase() === "w") {    e.preventDefault();
     toggleVietnameseSubtitleBlur();
   } else if (e.key === "ArrowLeft") {
     seekRelative(-1);
