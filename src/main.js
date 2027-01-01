@@ -15,6 +15,7 @@ let transcriptCues = [];
 let currentCueIndex = -1;
 let lastPracticeSegmentIndex = -1;
 let lastPracticeSegmentStart = null;
+let lastPracticeSegmentSeekAt = 0;
 let subtitleRequestToken = 0;
 const translationMemory = new Map();
 const TRANSLATION_STORAGE_PREFIX = "ytloop:vi:";
@@ -2630,11 +2631,19 @@ function navigateSentence(direction) {
     lastPracticeSegmentStart !== null &&
     Math.abs(parts[lastPracticeSegmentIndex].start - lastPracticeSegmentStart) < 0.05;
 
-  if (
+  // YouTube đôi khi trả về currentTime cũ ngay sau seek.
+  // Trong khoảng ngắn sau lần tua trước, nếu thời gian báo về chưa nằm
+  // trong đoạn vừa chọn thì lấy đoạn vừa chọn làm mốc cho lần A/D tiếp theo.
+  const selectedPart = lastSelectedIsValid
+    ? parts[lastPracticeSegmentIndex]
+    : null;
+  const seekIsStillPending =
     direction !== "current" &&
-    lastSelectedIsValid &&
-    now < parts[lastPracticeSegmentIndex].start - 0.12
-  ) {
+    selectedPart &&
+    Date.now() - lastPracticeSegmentSeekAt < 1400 &&
+    (now < selectedPart.start - 0.12 || now >= selectedPart.end + 0.12);
+
+  if (seekIsStillPending) {
     currentIndex = lastPracticeSegmentIndex;
   }
 
@@ -2664,6 +2673,7 @@ function navigateSentence(direction) {
   const target = parts[targetIndex];
   lastPracticeSegmentIndex = targetIndex;
   lastPracticeSegmentStart = target.start;
+  lastPracticeSegmentSeekAt = Date.now();
 
   // Rời T-loop đang phát hoặc đang tạo, nhưng không thay đổi các T-loop đã lưu.
   sentenceLoopActive = false;
